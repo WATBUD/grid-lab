@@ -4,9 +4,15 @@ import React from "react";
 import { SlotOrder } from "@/hooks/useMartingale";
 import { StrategyId } from "@/app/constants/strategyConfigs";
 import { MAX_PROGRESSIVE_SLOTS } from "@/app/constants/progressiveDca";
+import { estimateLiquidationPrice, MarginMode } from "@/app/constants/liquidation";
 
 interface GridMatrixTableProps {
   slots: SlotOrder[];
+  accountCapital: number;
+  marginMode: MarginMode;
+  setMarginMode: (mode: MarginMode) => void;
+  maintenanceMarginPercent: number;
+  setMaintenanceMarginPercent: (percent: number) => void;
   leverage: number;
   setLeverage: (leverage: number) => void;
   direction: "long" | "short";
@@ -129,6 +135,11 @@ export default function GridMatrixTable({
   leverage,
   setLeverage,
   direction,
+  accountCapital,
+  marginMode,
+  setMarginMode,
+  maintenanceMarginPercent,
+  setMaintenanceMarginPercent,
   id,
   strategyId,
   positionSizeWeightsLength,
@@ -183,13 +194,45 @@ export default function GridMatrixTable({
   let cumulativeUnits = 0;
   let hasValidPrices = true;
   const cumulativeAverages: (number | null)[] = [];
+  const liquidationPrices: (number | null)[] = [];
+  const fullyFundedLiquidationPrices: (number | null)[] = [];
+  const liquidationWarnings: (string | null)[] = [];
+  let previousLiquidation: number | null = null;
+  let unreachable = false;
   for (const slot of slots) {
+    if (previousLiquidation !== null && previousLiquidation > 0
+      && (direction === "long" ? slot.triggerPrice <= previousLiquidation : slot.triggerPrice >= previousLiquidation)) {
+      unreachable = true;
+    }
     hasValidPrices = hasValidPrices && slot.triggerPrice > 0;
     cumulativeMargin += slot.sizeUsd;
     if (slot.triggerPrice > 0) cumulativeUnits += slot.sizeUsd / slot.triggerPrice;
     cumulativeAverages.push(hasValidPrices && cumulativeUnits > 0
       ? cumulativeMargin / cumulativeUnits
       : null);
+    const average = cumulativeAverages[cumulativeAverages.length - 1];
+    const liquidation = average === null ? null : estimateLiquidationPrice(
+      average,
+      cumulativeUnits * leverage,
+      marginMode === "isolated" ? cumulativeMargin : accountCapital,
+      maintenanceMarginPercent / 100,
+      direction,
+    );
+    liquidationPrices.push(liquidation);
+    fullyFundedLiquidationPrices.push(
+      average === null || cumulativeMargin > accountCapital
+        ? null
+        : estimateLiquidationPrice(
+          average, cumulativeUnits * leverage, accountCapital,
+          maintenanceMarginPercent / 100, direction,
+        ),
+    );
+    liquidationWarnings.push(unreachable ? "到達本列前預估已強平，僅供假設試算"
+      : cumulativeMargin > accountCapital ? "累積投入超過 Equity，資金不足"
+      : liquidation !== null && liquidation > 0
+        && (direction === "long" ? slot.triggerPrice <= liquidation : slot.triggerPrice >= liquidation)
+        ? "本列價格已達預估強平條件" : null);
+    previousLiquidation = liquidation;
   }
 
   return (
@@ -238,6 +281,27 @@ export default function GridMatrixTable({
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/40 p-1" aria-label="保證金模式">
+          {(["isolated", "cross"] as const).map((mode) => (
+            <button key={mode} type="button" aria-pressed={marginMode === mode}
+              onClick={() => setMarginMode(mode)}
+              className={`rounded-md px-4 py-2 text-xs font-bold transition-colors ${marginMode === mode ? "bg-cyan-500/15 text-cyan-300" : "text-slate-400 hover:text-white"}`}>
+              {mode === "isolated" ? "逐倉" : "全倉"}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-400">維持保證金率 %</span>
+          <NumberStepper value={maintenanceMarginPercent}
+            onChange={(value) => setMaintenanceMarginPercent(Math.min(99, value))}
+            step={0.1} min={0} compact ariaLabel="Maintenance margin percentage" />
+        </div>
+      </div>
+      <p className="text-xs leading-6 text-slate-400">
+        強平價為每列加碼後的線性 USD／USDT 合約估算。逐倉使用累積投入保證金；全倉假設 Equity 全部可用、僅持有本部位。
+        維持保證金率預設 0.5% 為試算值，請依交易所調整；未計費用、資金費、風險階梯與其他部位。實際以交易所標記價格及強平規則為準。
+      </p>
       {isProgressive && (
         <p className="text-xs leading-6 text-slate-400">
           以最新持有均價為基準：首次加碼下跌 16%，其後每次增加 8 個百分點（24%、32%…）。首列為初始買進，最多 12 筆；累積股數按投入金額 ÷ 買進價格計算。
@@ -311,6 +375,8 @@ export default function GridMatrixTable({
               {(strategyId === StrategyId.FIBONACCI || isPercent) && (
                 <>
                   <th className="pb-3 px-4 text-right whitespace-nowrap" title="完成本列買進後的平均持有成本">加碼後均價</th>
+                  <th className="pb-3 px-4 text-right whitespace-nowrap">預估強平價（{marginMode === "isolated" ? "逐倉" : "全倉"}）</th>
+                  <th className="pb-3 px-4 text-right whitespace-nowrap" title="假設該列已成交，並將剩餘 Equity 全額補入保證金，持倉數量不變。全倉試算已使用全部 Equity。">全額補保證金後強平價</th>
                   <th className="pb-3 px-4 text-right whitespace-nowrap" title={`相對前次均價的估算合約損益，已乘 ${leverage} 倍槓桿，未計費用與強平`}>相對前次均價漲跌幅</th>
                   <th className="pb-3 px-4 text-right whitespace-nowrap">相對原價漲跌幅</th>
                 </>
@@ -321,7 +387,7 @@ export default function GridMatrixTable({
                   : `Fibonacci 加碼 % (${totalWeightPercent.toFixed(2)}%)`}
               </th>
               <th className="pb-3 font-bold text-right px-4 pr-6">
-                Margin Size ({formattedTotalMargin})
+                Margin Size ({formattedTotalMargin} · {accountCapital > 0 ? `${((totalMargin / accountCapital) * 100).toFixed(2)}%` : "—"})
               </th>
               {isProgressive && <>
                 <th className="pb-3 px-4 text-right whitespace-nowrap">相對前次均價跌幅</th>
@@ -334,6 +400,7 @@ export default function GridMatrixTable({
           </thead>
           <tbody className="divide-y divide-white/5">
             {slots.map((s, index) => {
+              const fullyFundedPrice = fullyFundedLiquidationPrices[index];
               const previousAverage = index > 0 ? cumulativeAverages[index - 1] : null;
               const entryChangePercent = previousAverage !== null && previousAverage > 0
                 ? ((s.triggerPrice - previousAverage) / previousAverage) * 100
@@ -361,6 +428,17 @@ export default function GridMatrixTable({
                     <>
                     <td className="py-3.5 px-4 text-right font-bold mono-text text-amber-300">
                       {cumulativeAverages[index] === null ? "—" : `$${cumulativeAverages[index].toFixed(4)}`}
+                    </td>
+                    <td className="py-3.5 px-4 text-right mono-text font-bold text-orange-300">
+                      {liquidationPrices[index] === null ? "—" : liquidationPrices[index] === 0
+                        ? <span title="依此簡化模型，在正價格範圍內未達強平條件">無正值強平價</span>
+                        : `$${liquidationPrices[index].toFixed(4)}`}
+                      {liquidationWarnings[index] && <span className="mt-1 block max-w-48 text-[10px] leading-4 text-rose-300">{liquidationWarnings[index]}</span>}
+                    </td>
+                    <td className="py-3.5 px-4 text-right mono-text font-bold text-orange-300">
+                      {fullyFundedPrice === null ? "—" : fullyFundedPrice === 0
+                        ? "無正值強平價"
+                        : `$${fullyFundedPrice.toFixed(4)}`}
                     </td>
                     <td className={`py-3.5 px-4 text-right font-bold mono-text ${contractReturnPercent === null ? "text-slate-400" : contractReturnPercent < 0 ? "text-rose-300" : "text-emerald-300"}`}>
                       {contractReturnPercent === null ? "—" : `${contractReturnPercent > 0 ? "+" : ""}${contractReturnPercent.toFixed(2)}%`}

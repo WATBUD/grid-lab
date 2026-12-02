@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef, startTransition } from "react";
 import { STRATEGY_CONFIGS, StrategyId } from "@/app/constants/strategyConfigs";
 import { createProgressiveDca, MAX_PROGRESSIVE_SLOTS } from "@/app/constants/progressiveDca";
+import { MarginMode } from "@/app/constants/liquidation";
 
 const DEFAULT_STRATEGY_ID = StrategyId.FIBONACCI;
 const DEFAULT_STRATEGY_CONFIG = STRATEGY_CONFIGS[DEFAULT_STRATEGY_ID];
@@ -143,6 +144,8 @@ export function useMartingale() {
   // --- Strategy Constants (Configurable in Settings) ---
   const [initialCapital, setInitialCapital] = useState<number>(DEFAULT_INITIAL_CAPITAL);
   const [leverage, setLeverage] = useState<number>(DEFAULT_LEVERAGE);
+  const [marginMode, setMarginMode] = useState<MarginMode>("isolated");
+  const [maintenanceMarginPercent, setMaintenanceMarginPercent] = useState(0.5);
   const [fibonacciBaseAmount, setFibonacciBaseAmount] = useState<number>(DEFAULT_FIBONACCI_BASE_AMOUNT);
   const [basePrice, setBasePrice] = useState<number>(DEFAULT_STRATEGY_CONFIG.basePrice);
   const [gridDistance, setGridDistance] = useState<number>(DEFAULT_STRATEGY_CONFIG.gridDistance);
@@ -220,6 +223,11 @@ export function useMartingale() {
         setInitialCapital(savedCapital);
         setBalance(savedCapital);
         setLeverage(typeof saved.leverage === "number" && saved.leverage > 0 ? saved.leverage : DEFAULT_LEVERAGE);
+        setMarginMode(saved.marginMode === "cross" ? "cross" : "isolated");
+        setMaintenanceMarginPercent(typeof saved.maintenanceMarginPercent === "number"
+          && Number.isFinite(saved.maintenanceMarginPercent)
+          && saved.maintenanceMarginPercent >= 0 && saved.maintenanceMarginPercent < 100
+          ? saved.maintenanceMarginPercent : 0.5);
         setFibonacciBaseAmount(typeof saved.fibonacciBaseAmount === "number" && saved.fibonacciBaseAmount > 0
           ? saved.fibonacciBaseAmount
           : DEFAULT_FIBONACCI_BASE_AMOUNT);
@@ -248,6 +256,8 @@ export function useMartingale() {
       currentStrategyId,
       initialCapital,
       leverage,
+      marginMode,
+      maintenanceMarginPercent,
       fibonacciBaseAmount,
       basePrice,
       gridDistance,
@@ -256,6 +266,8 @@ export function useMartingale() {
     }));
   }, [
     settingsLoaded,
+    marginMode,
+    maintenanceMarginPercent,
     currentStrategyId,
     initialCapital,
     leverage,
@@ -1048,6 +1060,10 @@ export function useMartingale() {
     setInitialCapital,
     leverage,
     setLeverage,
+    marginMode,
+    setMarginMode,
+    maintenanceMarginPercent,
+    setMaintenanceMarginPercent,
     basePrice,
     setBasePrice,
     gridDistance,

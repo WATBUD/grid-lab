@@ -144,6 +144,11 @@ export default function Home() {
             leverage={strategy.leverage}
             setLeverage={strategy.setLeverage}
             direction={strategy.direction}
+            accountCapital={strategy.initialCapital}
+            marginMode={strategy.marginMode}
+            setMarginMode={strategy.setMarginMode}
+            maintenanceMarginPercent={strategy.maintenanceMarginPercent}
+            setMaintenanceMarginPercent={strategy.setMaintenanceMarginPercent}
             id="matrix-ledger"
             strategyId={strategy.currentStrategyId}
             positionSizeWeightsLength={strategy.positionSizeWeights.length}
