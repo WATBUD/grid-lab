@@ -153,6 +153,8 @@ export default function Home() {
             strategyId={strategy.currentStrategyId}
             positionSizeWeightsLength={strategy.positionSizeWeights.length}
             setFibonacciWeightsLength={strategy.setFibonacciWeightsLength}
+            equalDcaPercent={strategy.positionSizeWeights[0] ?? 1}
+            setEqualDcaPercent={strategy.setEqualDcaPercent}
             fibonacciBaseAmount={strategy.fibonacciBaseAmount}
             setFibonacciBaseAmount={strategy.setFibonacciBaseAmount}
             basePrice={strategy.basePrice}

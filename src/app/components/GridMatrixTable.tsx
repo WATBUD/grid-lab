@@ -8,6 +8,8 @@ import { estimateLiquidationPrice, MarginMode } from "@/app/constants/liquidatio
 
 interface GridMatrixTableProps {
   slots: SlotOrder[];
+  equalDcaPercent: number;
+  setEqualDcaPercent: (percent: number) => void;
   accountCapital: number;
   marginMode: MarginMode;
   setMarginMode: (mode: MarginMode) => void;
@@ -132,6 +134,8 @@ function NumberStepper({
 
 export default function GridMatrixTable({
   slots,
+  equalDcaPercent,
+  setEqualDcaPercent,
   leverage,
   setLeverage,
   direction,
@@ -153,7 +157,41 @@ export default function GridMatrixTable({
 }: GridMatrixTableProps) {
   const isProgressive = strategyId === StrategyId.FIBONACCI_PROGRESSIVE;
   const isFibonacci = strategyId === StrategyId.FIBONACCI || isProgressive;
-  const isPercent = strategyId === StrategyId.PESS;
+  const isEqualDca = strategyId === StrategyId.EQUAL_DCA;
+  const slotHoldTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const slotHoldRepeated = React.useRef(false);
+  const stopSlotHold = React.useCallback(() => {
+    if (slotHoldTimer.current !== null) clearTimeout(slotHoldTimer.current);
+    slotHoldTimer.current = null;
+  }, []);
+  React.useEffect(() => stopSlotHold, [stopSlotHold, strategyId]);
+
+  const slotHoldHandlers = {
+    onPointerDown(event: React.PointerEvent<HTMLButtonElement>) {
+      if (event.button !== 0 || !event.isPrimary) return;
+      stopSlotHold();
+      slotHoldRepeated.current = false;
+      const button = event.currentTarget;
+      button.setPointerCapture(event.pointerId);
+      const repeat = () => {
+        if (button.disabled) return;
+        button.click();
+        slotHoldRepeated.current = true;
+        slotHoldTimer.current = setTimeout(repeat, 90);
+      };
+      slotHoldTimer.current = setTimeout(repeat, 350);
+    },
+    onPointerUp: stopSlotHold,
+    onPointerCancel: stopSlotHold,
+    onLostPointerCapture: stopSlotHold,
+    onClickCapture(event: React.MouseEvent<HTMLButtonElement>) {
+      if (event.detail > 0 && slotHoldRepeated.current) {
+        event.stopPropagation();
+        slotHoldRepeated.current = false;
+      }
+    },
+  };
+  const isPercent = strategyId === StrategyId.PESS || isEqualDca;
   const canAdjustFibonacciLength = (isFibonacci || isPercent)
     && positionSizeWeightsLength !== undefined
     && setFibonacciWeightsLength !== undefined;
@@ -247,6 +285,7 @@ export default function GridMatrixTable({
               <button
                 type="button"
                 onClick={() => setFibonacciWeightsLength(positionSizeWeightsLength - 1)}
+                {...slotHoldHandlers}
                 disabled={positionSizeWeightsLength <= 1}
                 className="h-7 w-7 rounded-lg border border-white/10 bg-white/5 text-sm font-bold text-slate-300 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
                 title="Remove Fibonacci slot"
@@ -259,7 +298,8 @@ export default function GridMatrixTable({
               <button
                 type="button"
                 onClick={() => setFibonacciWeightsLength(positionSizeWeightsLength + 1)}
-                disabled={(isProgressive && positionSizeWeightsLength >= MAX_PROGRESSIVE_SLOTS) || (isPercent && positionSizeWeightsLength >= 7)}
+                {...slotHoldHandlers}
+                disabled={(isProgressive && positionSizeWeightsLength >= MAX_PROGRESSIVE_SLOTS) || (strategyId === StrategyId.PESS && positionSizeWeightsLength >= 7)}
                 className="h-7 w-7 rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-sm font-bold text-cyan-300 transition-colors hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-40"
                 title="Add Fibonacci slot"
               >
@@ -309,7 +349,9 @@ export default function GridMatrixTable({
       )}
       {isPercent && (
         <p className="text-xs leading-6 text-slate-400">
-          每次投入總資金的 1%、2%、4%、8%…，百分比以 Equity 為基準。依此倍增規則試算，累積投入可能超過總資金。
+          {isEqualDca
+            ? "首筆進場與每次加碼都使用相同的 Equity 百分比。"
+            : "每次投入總資金的 1%、2%、4%、8%…，百分比以 Equity 為基準。依此倍增規則試算，累積投入可能超過總資金。"}
         </p>
       )}
       {!isProgressive && (
@@ -321,7 +363,7 @@ export default function GridMatrixTable({
           )}
         </p>
       )}
-      <div className={`grid gap-2 border-b border-white/5 pb-4 ${canSetFibonacciBase && !isProgressive ? "md:grid-cols-[0.85fr_0.85fr_1.3fr]" : "md:grid-cols-2"}`}>
+      <div className={`grid gap-2 border-b border-white/5 pb-4 ${(canSetFibonacciBase && !isProgressive) || isEqualDca ? "md:grid-cols-[0.85fr_0.85fr_1.3fr]" : "md:grid-cols-2"}`}>
         <div className="flex min-w-0 items-center gap-3 rounded-xl border border-white/8 bg-slate-950/40 px-3 py-2.5">
           <span className="inline-flex h-10 min-w-max items-center text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Base Price
@@ -333,6 +375,13 @@ export default function GridMatrixTable({
             ariaLabel="Base price"
           />
         </div>
+        {isEqualDca && (
+          <div className="flex min-w-0 items-center gap-3 rounded-xl border border-white/8 bg-slate-950/40 px-3 py-2.5">
+            <span className="min-w-max text-[11px] font-semibold text-slate-400">每筆投入 %</span>
+            <NumberStepper value={equalDcaPercent} onChange={setEqualDcaPercent}
+              step={0.01} ariaLabel="每筆投入百分比" />
+          </div>
+        )}
         {canSetFibonacciBase && (
           <div className="flex min-w-0 items-center gap-3 rounded-xl border border-white/8 bg-slate-950/40 px-3 py-2.5">
             <span className="inline-flex h-10 min-w-max items-center text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -384,7 +433,7 @@ export default function GridMatrixTable({
               <th className="pb-3 font-bold text-right px-4 w-36">
                 {isFibonacci
                   ? `Fibonacci 加碼金額 (${totalMultiplier}N)`
-                  : `Fibonacci 加碼 % (${totalWeightPercent.toFixed(2)}%)`}
+                  : `${isEqualDca ? "每筆投入 %" : "Fibonacci 加碼 %"} (${totalWeightPercent.toFixed(2)}%)`}
               </th>
               <th className="pb-3 font-bold text-right px-4 pr-6">
                 Margin Size ({formattedTotalMargin} · {accountCapital > 0 ? `${((totalMargin / accountCapital) * 100).toFixed(2)}%` : "—"})

@@ -12,6 +12,13 @@ const DEFAULT_LEVERAGE = 6;
 const DEFAULT_DIRECTION: "long" | "short" = "long";
 const DEFAULT_FIBONACCI_BASE_AMOUNT = 26;
 const LOCAL_SETTINGS_KEY = "quantlab-settings-v1";
+type StrategyInputs = {
+  basePrice: number;
+  gridDistance: number;
+  positionSizeWeights: number[];
+  fibonacciBaseAmount: number;
+  direction: "long" | "short";
+};
 
 const getStrategyWeights = (strategyId: keyof typeof STRATEGY_CONFIGS): number[] => [
   ...STRATEGY_CONFIGS[strategyId].positionSizeWeights,
@@ -152,15 +159,24 @@ export function useMartingale() {
   const [positionSizeWeights, setPositionSizeWeights] = useState<number[]>(() => getStrategyWeights(DEFAULT_STRATEGY_ID));
   const [balance, setBalance] = useState(DEFAULT_INITIAL_CAPITAL); // Capital available
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const strategyInputs = useRef<Partial<Record<StrategyId, StrategyInputs>>>({});
 
   const [totalSlots] = useState(0);
   const [currentStrategyId, setCurrentStrategyId] = useState<StrategyId>(DEFAULT_STRATEGY_ID);
   const setFibonacciWeightsLength = useCallback((length: number) => {
     const count = Math.max(1, Math.floor(length));
+    if (currentStrategyId === StrategyId.EQUAL_DCA) {
+      setPositionSizeWeights((weights) => Array.from({ length: count }, () => weights[0] ?? 1));
+      return;
+    }
     setPositionSizeWeights(currentStrategyId === StrategyId.PESS
       ? Array.from({ length: Math.min(count, 7) }, (_, index) => 2 ** index)
       : createFibonacciWeights(count));
   }, [currentStrategyId]);
+
+  const setEqualDcaPercent = useCallback((percent: number) => {
+    setPositionSizeWeights((weights) => weights.map(() => percent));
+  }, []);
 
   // --- Dynamic Account States ---
   const [realizedPnl, setRealizedPnl] = useState(0.0);
@@ -199,6 +215,9 @@ export function useMartingale() {
     try {
       const storedSettings = localStorage.getItem(LOCAL_SETTINGS_KEY);
       const saved = storedSettings ? JSON.parse(storedSettings) as Record<string, unknown> : {};
+      if (saved.strategyInputs && typeof saved.strategyInputs === "object") {
+        strategyInputs.current = saved.strategyInputs as typeof strategyInputs.current;
+      }
       const legacyCapital = Number(localStorage.getItem("initialCapital"));
       const legacyGridDistance = Number(localStorage.getItem("gridDistance"));
       const savedStrategyId: keyof typeof STRATEGY_CONFIGS = typeof saved.currentStrategyId === "string"
@@ -252,7 +271,14 @@ export function useMartingale() {
   useEffect(() => {
     if (!settingsLoaded) return;
 
+    if (currentStrategyId !== StrategyId.NONE) {
+      strategyInputs.current[currentStrategyId] = {
+        basePrice, gridDistance, positionSizeWeights, fibonacciBaseAmount, direction,
+      };
+    }
+
     localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify({
+      strategyInputs: strategyInputs.current,
       currentStrategyId,
       initialCapital,
       leverage,
@@ -486,6 +512,11 @@ export function useMartingale() {
     }
 
     const retainedCapital = initialCapital;
+    const previousInputs = strategyInputs.current[strategyId];
+    const nextBasePrice = previousInputs?.basePrice ?? config.basePrice;
+    const nextGridDistance = previousInputs?.gridDistance ?? config.gridDistance;
+    const nextWeights = previousInputs?.positionSizeWeights ?? getStrategyWeights(strategyId);
+    const nextDirection = previousInputs?.direction ?? DEFAULT_DIRECTION;
 
     // Reset all state
     setStrategyStatus("inactive");
@@ -494,22 +525,23 @@ export function useMartingale() {
     setTotalUsdMargin(0.0);
     setRightSidePaused(false);
     setCurrentStrategyId(strategyId);
-    setPositionSizeWeights(getStrategyWeights(strategyId));
+    setPositionSizeWeights(nextWeights);
 
     // Load new configuration
-    setBasePrice(config.basePrice);
-    const nextUnitSize = strategyId === StrategyId.FIBONACCI_PROGRESSIVE ? 100 : fibonacciBaseAmount;
+    setBasePrice(nextBasePrice);
+    const nextUnitSize = previousInputs?.fibonacciBaseAmount
+      ?? (strategyId === StrategyId.FIBONACCI_PROGRESSIVE ? 100 : DEFAULT_FIBONACCI_BASE_AMOUNT);
     setFibonacciBaseAmount(nextUnitSize);
-    setGridDistance(config.gridDistance);
+    setGridDistance(nextGridDistance);
     setBalance(retainedCapital);
-    setDirection(DEFAULT_DIRECTION);
+    setDirection(nextDirection);
 
     // Reset grid with new configuration
-    resetGridSlots(config.basePrice, config.gridDistance, DEFAULT_DIRECTION, strategyId, retainedCapital, getStrategyWeights(strategyId), nextUnitSize);
+    resetGridSlots(nextBasePrice, nextGridDistance, nextDirection, strategyId, retainedCapital, nextWeights, nextUnitSize);
 
     // Regenerate candles with new base price
     const initialCandles: Candle[] = [];
-    let price = config.basePrice + 20;
+    let price = nextBasePrice + 20;
     const timeBase = new Date();
     timeBase.setMinutes(timeBase.getMinutes() - 30 * 5);
 
@@ -542,8 +574,8 @@ export function useMartingale() {
     setCandles(initialCandles);
     setCurrentPrice(initialCandles[initialCandles.length - 1].close);
 
-    addLog("system", `Strategy loaded. Base price: $${config.basePrice}, Grid distance: ${config.gridDistance}`);
-  }, [resetGridSlots, addLog, computeBollingerBands, initialCapital, fibonacciBaseAmount]);
+    addLog("system", `Strategy loaded. Base price: $${nextBasePrice}, Grid distance: ${nextGridDistance}`);
+  }, [resetGridSlots, addLog, computeBollingerBands, initialCapital]);
 
   // --- Select Direction (Long/Short) ---
   const selectDirection = useCallback((dir: "long" | "short") => {
@@ -1101,6 +1133,7 @@ export function useMartingale() {
     currentStrategyId,
     positionSizeWeights,
     setFibonacciWeightsLength,
+    setEqualDcaPercent,
     fibonacciBaseAmount,
     setFibonacciBaseAmount,
   };

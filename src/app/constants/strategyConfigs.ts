@@ -2,6 +2,7 @@ export enum StrategyId {
   NONE = "Select Strategy",
   PESS = "Progressive Exposure Scaling Strategy (PESS)",
   FIBONACCI = "Fibonacci Strategy",
+  EQUAL_DCA = "平均加碼策略",
   FIBONACCI_PROGRESSIVE = "Fibonacci 16%-Base Progressive-Drawdown DCA",
 }
 
@@ -23,6 +24,12 @@ export const STRATEGY_CONFIGS = {
     basePrice: 382,
     gridDistance: 45.84,
     positionSizeWeights: [1, 1, 2, 3, 5, 8, 13],
+  },
+  [StrategyId.EQUAL_DCA]: {
+    name: StrategyId.EQUAL_DCA,
+    basePrice: 100,
+    gridDistance: 10,
+    positionSizeWeights: Array.from({ length: 100 }, () => 1),
   },
 } as const;
 
